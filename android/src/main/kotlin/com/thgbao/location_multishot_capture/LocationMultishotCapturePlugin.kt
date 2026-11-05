@@ -52,6 +52,15 @@ class LocationMultishotCapturePlugin :
     }
 
     override fun onDetachedFromActivity() {
+        // The host activity is gone, so its activity-result for the camera can
+        // never arrive — release the pending call or every later openCamera()
+        // gets stuck on CAMERA_ALREADY_OPEN.
+        pendingCameraResult?.error(
+            "CAMERA_SESSION_LOST",
+            "Camera session was interrupted. Please open the camera again.",
+            null,
+        )
+        pendingCameraResult = null
         activity = null
     }
 
