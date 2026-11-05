@@ -164,7 +164,7 @@ class NativeCameraActivity : Activity(), Camera2Controller.Callback {
             return
         }
         if (!hasRequiredPermissions()) {
-            showRequiredPermissionDialog("Ứng dụng cần quyền camera để chụp ảnh.")
+            showRequiredPermissionDialog(requiredPermissionMessage())
             return
         }
         cameraController?.start()
@@ -226,10 +226,15 @@ class NativeCameraActivity : Activity(), Camera2Controller.Callback {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        rootLayout.post { applyOrientation() }
+        if (::rootLayout.isInitialized) {
+            rootLayout.post { applyOrientation() }
+        }
     }
 
     private fun applyOrientation() {
+        if (!::rootLayout.isInitialized) {
+            return
+        }
         updateWindowRotation()
         // Buttons live on rootLayout (not the counter-rotated preview
         // container), so the OS keeps them at user-view positions on every
@@ -317,7 +322,7 @@ class NativeCameraActivity : Activity(), Camera2Controller.Callback {
         waitingForPermissionResult = false
 
         if (!hasRequiredPermissions()) {
-            showRequiredPermissionDialog("Ứng dụng cần quyền camera để chụp ảnh.")
+            showRequiredPermissionDialog(requiredPermissionMessage())
             return
         }
         cameraController?.start()
@@ -351,6 +356,8 @@ class NativeCameraActivity : Activity(), Camera2Controller.Callback {
         imageProcessingExecutor.execute {
             val normalizedImage = try {
                 JpegNormalizer.normalize(bytes, jpegOrientation, width, height)
+            } catch (_: OutOfMemoryError) {
+                JpegNormalizer.NormalizedImage(bytes, width, height, jpegOrientation)
             } catch (_: Exception) {
                 JpegNormalizer.NormalizedImage(bytes, width, height, jpegOrientation)
             }
@@ -879,12 +886,35 @@ class NativeCameraActivity : Activity(), Camera2Controller.Callback {
     }
 
     private fun hasRequiredPermissions(): Boolean {
-        return checkSelfPermission(Manifest.permission.CAMERA) ==
+        if (checkSelfPermission(Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        if (config.hasLocationTarget) {
+            return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        return true
     }
 
     private fun requiredPermissions(): Array<String> {
-        return arrayOf(Manifest.permission.CAMERA)
+        val permissions = mutableListOf(Manifest.permission.CAMERA)
+        if (config.hasLocationTarget) {
+            permissions.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            permissions.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        return permissions.toTypedArray()
+    }
+
+    private fun requiredPermissionMessage(): String {
+        return if (config.hasLocationTarget) {
+            "Ứng dụng cần quyền camera và vị trí để chụp ảnh."
+        } else {
+            "Ứng dụng cần quyền camera để chụp ảnh."
+        }
     }
 
     private fun formatDistance(distanceMeters: Float): String {

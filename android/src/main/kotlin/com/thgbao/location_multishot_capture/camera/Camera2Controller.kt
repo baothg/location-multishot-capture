@@ -643,8 +643,12 @@ class Camera2Controller(
                 failPendingImage()
                 return
             }
-            val bytes = ByteArray(buffer.remaining())
-            buffer.get(bytes)
+            val bytes = try {
+                ByteArray(buffer.remaining()).also { buffer.get(it) }
+            } catch (_: OutOfMemoryError) {
+                failPendingImage()
+                return
+            }
             val size = imageSize ?: Size(image.width, image.height)
             val jpegOrientation = pendingJpegOrientations.poll()
                 ?: getJpegOrientation()
