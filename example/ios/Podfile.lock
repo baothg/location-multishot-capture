@@ -1,0 +1,22 @@
+PODS:
+  - Flutter (1.0.0)
+  - location_multishot_capture (1.0.0):
+    - Flutter
+
+DEPENDENCIES:
+  - Flutter (from `Flutter`)
+  - location_multishot_capture (from `.symlinks/plugins/location_multishot_capture/ios`)
+
+EXTERNAL SOURCES:
+  Flutter:
+    :path: Flutter
+  location_multishot_capture:
+    :path: ".symlinks/plugins/location_multishot_capture/ios"
+
+SPEC CHECKSUMS:
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+  location_multishot_capture: d277ea3897483376c70687e592dd462ade8ddd9b
+
+PODFILE CHECKSUM: 3ba3a73b1b12adcf321a227a745625fe0888cc82
+
+COCOAPODS: 1.16.2

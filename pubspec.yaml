@@ -24,3 +24,5 @@ flutter:
       android:
         package: com.thgbao.location_multishot_capture
         pluginClass: LocationMultishotCapturePlugin
+      ios:
+        pluginClass: LocationMultishotCapturePlugin

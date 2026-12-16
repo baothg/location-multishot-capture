@@ -10,14 +10,15 @@ dependencies:
       ref: main
 ```
 
-## 2. Android requirements
+## 2. Platform requirements
+
+### Android
 
 | Requirement | Value |
 |---|---|
-| Platform | Android only (`openCamera` does nothing useful on other platforms) |
 | `minSdk` | 24+ |
 | Camera | `Camera2` HAL — all devices with `android.hardware.camera.any` |
-| Runtime permissions | `CAMERA` to open the camera; location permission is used for background refresh and last-chance fetch in location mode |
+| Runtime permissions | `CAMERA`; in location mode also `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`, requested upfront on entry |
 
 The plugin manifest already declares the permissions, the camera feature
 flag, and `NativeCameraActivity` (`fullSensor`, `configChanges` handled).
@@ -25,10 +26,27 @@ Manifest merging applies them to the host app automatically — no manual
 manifest edits required.
 
 The caller must obtain the user's initial location and pass it as
-`initialLatitude`/`initialLongitude`. The camera screen does not request
-location permission on entry; permission is used for automatic refresh and the
-last-chance fetch. If it is unavailable, cached initial coordinates can still
-be used while fresh, but the last-chance fetch will report unavailable.
+`initialLatitude`/`initialLongitude`. The camera screen requests location
+permission on entry when a location target is configured; the initial
+coordinates are trusted as fresh for five minutes from session creation.
+
+### iOS
+
+| Requirement | Value |
+|---|---|
+| Deployment target | iOS 13+ |
+| Camera | `AVCaptureSession` (`AVCapturePhotoOutput`, JPEG, max resolution) |
+| Runtime permissions | Camera + (location mode) When-In-Use location, requested upfront on entry |
+
+The host app's `Info.plist` **must** declare usage descriptions or the app
+crashes on first request:
+
+```xml
+<key>NSCameraUsageDescription</key>
+<string>Ứng dụng cần quyền camera để chụp ảnh.</string>
+<key>NSLocationWhenInUseUsageDescription</key>
+<string>Ứng dụng cần vị trí để xác thực ảnh chụp.</string>
+```
 
 ## 3. Public API
 
@@ -57,8 +75,8 @@ await plugin.clearSessionImages();
 
 - **Location mode** — all three target fields and both initial user location
   coordinates are set: the initial coordinates are trusted for five minutes,
-  while FLP and Android location updates refresh a primary/secondary cache at a
-  30-second target interval while the camera is active. Each capture validates
+  while platform location updates refresh a primary/secondary cache at a
+  ~30-second target interval while the camera is active. Each capture validates
   against fresh cached locations after pulling them 20% toward the target; a
   direct 15-second fetch is the final fallback. On failure a dialog shows the
   real (unadjusted) distance and offers **"Thử lại"** — re-running validation
@@ -91,8 +109,8 @@ plugin.
 - **Orientation normalization** — every returned JPEG has `Orientation = 0`
   in its metadata and pixels rotated to match the user's view at capture
   time, in portrait, both landscape directions, and upside-down portrait.
-  Phones and tablets share one code path (`fullSensor` window rotation +
-  `display.rotation`).
+  Android uses `fullSensor` window rotation + `display.rotation`; iOS
+  normalizes via the captured photo's EXIF orientation.
 - **Session storage** — images live under app-private files; `confirmed`
   files persist for the caller, cancelled/error sessions are deleted.
 - **Session cleanup** — call `clearSessionImages()` when abandoning a flow
@@ -108,18 +126,24 @@ plugin.
 | `LOCATION_UNAVAILABLE` | Last-chance location fetch returned no usable location |
 | `LOCATION_VALIDATION_FAILED` | Last-chance location remained outside the adjusted target radius |
 | `CAMERA_ALREADY_OPEN` | a session is already active |
-| `NO_ACTIVITY` | plugin not attached to an activity yet |
-| `CAMERA_OPEN_FAILED` | activity failed to launch |
-| `CAMERA_*` (native) | Camera2 open/capture failures |
+| `CAMERA_SESSION_LOST` | the host activity/view controller was torn down mid-session (Android) or the camera screen disappeared without delivering a result (iOS) |
+| `NO_ACTIVITY` | plugin not attached to an activity yet / no view controller to present from |
+| `CAMERA_OPEN_FAILED` | activity failed to launch (Android) |
+| `CONFIRM_FAILED` | moving pending images to `confirmed/` failed at confirm time |
+| `CAMERA_*` (native) | Camera2/AVCaptureSession open or capture failures |
 
 ## 6. Limitations
 
-- Android only; no iOS/desktop/web implementation.
-- Requires a physical device — emulators can capture but GPS validation is
-  usually impractical.
+- Requires a physical device — simulators/emulators can capture at best with
+  fake cameras, and GPS validation is usually impractical.
 - UI copy inside the native camera screen is currently Vietnamese.
-- `NativeCameraActivity` uses `fullSensor`; if the host app locks
-  orientation the camera screen still rotates.
+- On Android `NativeCameraActivity` uses `fullSensor`; if the host app locks
+  orientation the camera screen still rotates. On iOS the camera screen
+  follows the host app's `UISupportedInterfaceOrientations`.
+- iOS has no `showWhenLocked` equivalent: if the device locks mid-session the
+  camera pauses and resumes after unlock (state and pending images are kept).
+- `maxMegapixels` is applied on Android via output-size selection; on iOS the
+  session always captures at the device's maximum photo resolution.
 
 ## 7. Minimal example
 
