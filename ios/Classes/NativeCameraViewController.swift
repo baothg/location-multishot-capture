@@ -152,6 +152,12 @@ final class NativeCameraViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         UIApplication.shared.isIdleTimerDisabled = true
+        deviceOrientationDidChange()
+        // UIDevice.orientation can still be .unknown right after
+        // beginGeneratingDeviceOrientationNotifications().
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.deviceOrientationDidChange()
+        }
         evaluatePermissions()
     }
 
@@ -243,15 +249,22 @@ final class NativeCameraViewController: UIViewController {
     // MARK: - UI
 
     private func buildUi() {
+        contentContainer.frame = view.bounds
+        contentContainer.insetsLayoutMarginsFromSafeArea = false
+        view.addSubview(contentContainer)
+
         previewView.translatesAutoresizingMaskIntoConstraints = false
         previewView.previewLayer.videoGravity = .resizeAspect
         previewView.previewLayer.session = cameraController.session
-        view.addSubview(previewView)
+        contentContainer.addSubview(previewView)
         NSLayoutConstraint.activate([
-            previewView.topAnchor.constraint(equalTo: view.topAnchor),
-            previewView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            previewView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            previewView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            previewView.topAnchor.constraint(equalTo: contentContainer.topAnchor),
+            previewView.bottomAnchor.constraint(
+                equalTo: contentContainer.bottomAnchor),
+            previewView.leadingAnchor.constraint(
+                equalTo: contentContainer.leadingAnchor),
+            previewView.trailingAnchor.constraint(
+                equalTo: contentContainer.trailingAnchor),
         ])
 
         configureCircleButton(
@@ -262,9 +275,6 @@ final class NativeCameraViewController: UIViewController {
         )
         backButton.addTarget(
             self, action: #selector(onBackClicked), for: .touchUpInside)
-        contentContainer.frame = view.bounds
-        view.addSubview(contentContainer)
-
         backButton.translatesAutoresizingMaskIntoConstraints = false
         contentContainer.addSubview(backButton)
         NSLayoutConstraint.activate([
@@ -444,13 +454,15 @@ final class NativeCameraViewController: UIViewController {
         updateShutterPosition()
     }
 
-    /// Rotation in radians applied to the content container:
-    /// device angle minus interface angle, like Android's `-90 *
-    /// display.rotation`. Both angles share the same device-reference frame
+    /// Rotation in radians applied to the content container: interface angle
+    /// minus device angle, like Android's `-90 * display.rotation`. The
+    /// window is glued to the device, so a device turned clockwise makes the
+    /// UI look clockwise-rotated; rotating the container the other way
+    /// cancels it. Both angles are expressed clockwise-positive
     /// (UIInterfaceOrientation landscape names are inverted vs
-    /// UIDeviceOrientation, which is undone here).
+    /// UIDeviceOrientation, which is undone in the two helpers below).
     private func rotationDeltaRadians() -> CGFloat {
-        deviceAngleRadians() - interfaceAngleRadians()
+        interfaceAngleRadians() - deviceAngleRadians()
     }
 
     /// Angle the device's top edge is rotated from interface-portrait,
