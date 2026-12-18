@@ -23,12 +23,15 @@ enum JpegNormalizer {
                 orientation: 0,
             )
         }
-        let pixelSize = CGSize(width: cgImage.width, height: cgImage.height)
+        // `image.size` is the logical size — already transposed by EXIF for
+        // 90°/270° orientations. Rendering into cgImage dimensions (which are
+        // never transposed) squashes the content into the wrong aspect.
+        let renderSize = image.size
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
-        let rendered = UIGraphicsImageRenderer(size: pixelSize, format: format)
+        let rendered = UIGraphicsImageRenderer(size: renderSize, format: format)
             .image { _ in
-                image.draw(in: CGRect(origin: .zero, size: pixelSize))
+                image.draw(in: CGRect(origin: .zero, size: renderSize))
             }
         guard let jpeg = rendered.jpegData(compressionQuality: 1.0) else {
             return NormalizedImage(
