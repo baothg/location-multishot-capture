@@ -78,6 +78,10 @@ final class NativeCameraViewController: UIViewController {
     private var resultDelivered = false
     private var waitingForCameraPermission = false
     private var waitingForLocationPermission = false
+    private var appliedDelta: CGFloat?
+    private var appliedSize: CGSize = .zero
+    private var interfaceTransitioning = false
+    private var orientationWorkItem: DispatchWorkItem?
 
     private let processingQueue = DispatchQueue(
         label: "location_multishot_capture.image_processing")
@@ -233,8 +237,17 @@ final class NativeCameraViewController: UIViewController {
     }
 
     @objc private func deviceOrientationDidChange() {
-        updatePreviewOrientation()
-        updateContentOrientation()
+        // When the interface is allowed to rotate, UIDevice fires before
+        // viewWillTransition. Wait a beat so we don't rotate the container
+        // the wrong way and then snap it back.
+        orientationWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.interfaceTransitioning else { return }
+            self.updateContentOrientation(animated: true)
+            self.updatePreviewOrientation()
+        }
+        orientationWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: item)
     }
 
     @objc private func appWillResignActive() {
@@ -436,22 +449,82 @@ final class NativeCameraViewController: UIViewController {
     /// container by the delta between the physical device orientation and
     /// the interface orientation, so controls stay glued to the bezel even
     /// when the host app rotation-locks the interface.
-    private func updateContentOrientation() {
+    private func updateContentOrientation(animated: Bool = false) {
+        if interfaceTransitioning { return }
         let delta = rotationDeltaRadians()
-        let bounds = view.bounds
-        if abs(abs(delta) - .pi / 2) < 0.01 {
-            // Landscape: swap dimensions like Android swaps MATCH_PARENT
-            // layout params on the rotated container.
-            contentContainer.bounds = CGRect(
-                x: 0, y: 0, width: bounds.height, height: bounds.width)
-        } else {
-            contentContainer.bounds = bounds
+        let size = view.bounds.size
+        if appliedDelta == delta && appliedSize == size { return }
+        let rotationChanged = appliedDelta != nil && appliedDelta != delta
+        appliedDelta = delta
+        appliedSize = size
+
+        let apply = { [self] in
+            let bounds = view.bounds
+            if abs(abs(delta) - .pi / 2) < 0.01 {
+                // Landscape: swap dimensions like Android swaps MATCH_PARENT
+                // layout params on the rotated container.
+                contentContainer.bounds = CGRect(
+                    x: 0, y: 0, width: bounds.height, height: bounds.width)
+            } else {
+                contentContainer.bounds = bounds
+            }
+            contentContainer.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            contentContainer.transform = CGAffineTransform(rotationAngle: delta)
+            contentContainer.directionalLayoutMargins = rotatedSafeAreaMargins(
+                delta: delta)
+            updateShutterPosition()
+            contentContainer.layoutIfNeeded()
         }
-        contentContainer.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        contentContainer.transform = CGAffineTransform(rotationAngle: delta)
-        contentContainer.directionalLayoutMargins = rotatedSafeAreaMargins(
-            delta: delta)
-        updateShutterPosition()
+        guard animated && rotationChanged && view.window != nil else {
+            apply()
+            return
+        }
+
+        // The preview's videoOrientation switches instantly, so cross-fade
+        // a frozen frame of the old preview (rotating with the container)
+        // into the live one instead of letting the picture snap by 90 deg.
+        let ghost = previewView.snapshotView(afterScreenUpdates: false)
+        if let ghost {
+            ghost.frame = previewView.frame
+            contentContainer.insertSubview(ghost, aboveSubview: previewView)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        updatePreviewOrientation()
+        CATransaction.commit()
+        UIView.animate(
+            withDuration: 0.3, delay: 0,
+            options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction],
+            animations: {
+                apply()
+                ghost?.alpha = 0
+            },
+            completion: { _ in ghost?.removeFromSuperview() })
+    }
+
+    override func viewWillTransition(
+        to size: CGSize,
+        with coordinator: UIViewControllerTransitionCoordinator,
+    ) {
+        super.viewWillTransition(to: size, with: coordinator)
+        // The system is rotating the interface; the container just follows
+        // the window (delta 0), so skip device-driven updates meanwhile.
+        orientationWorkItem?.cancel()
+        interfaceTransitioning = true
+        coordinator.animate(
+            alongsideTransition: { [self] _ in
+                updatePreviewOrientation()
+                contentContainer.transform = .identity
+                contentContainer.bounds = CGRect(origin: .zero, size: size)
+                contentContainer.center = CGPoint(
+                    x: size.width / 2, y: size.height / 2)
+                contentContainer.layoutIfNeeded()
+            },
+            completion: { [self] _ in
+                interfaceTransitioning = false
+                appliedDelta = nil
+                updateContentOrientation()
+            })
     }
 
     /// Rotation in radians applied to the content container: interface angle
