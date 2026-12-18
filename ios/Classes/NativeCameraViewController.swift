@@ -57,6 +57,9 @@ final class NativeCameraViewController: UIViewController {
     private let previewView = PreviewView()
     private let backButton = UIButton(type: .system)
     private let shutterContainer = UIView()
+    // Mirrors Android's `contentContainer`: holds every control so the whole
+    // UI can be counter-rotated to stay glued to the device bezel.
+    private let contentContainer = UIView()
     private let shutterButton = UIButton(type: .system)
     private let shutterProgress = UIActivityIndicatorView(style: .medium)
     private let confirmContainer = UIView()
@@ -96,6 +99,7 @@ final class NativeCameraViewController: UIViewController {
     }
 
     deinit {
+        UIDevice.current.endGeneratingDeviceOrientationNotifications()
         if !resultDelivered {
             completion([
                 "status": "error",
@@ -135,6 +139,13 @@ final class NativeCameraViewController: UIViewController {
             name: UIApplication.didBecomeActiveNotification,
             object: nil,
         )
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(deviceOrientationDidChange),
+            name: UIDevice.orientationDidChangeNotification,
+            object: nil,
+        )
         updateCaptureUi()
     }
 
@@ -152,7 +163,7 @@ final class NativeCameraViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updatePreviewOrientation()
-        updateShutterPosition()
+        updateContentOrientation()
     }
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
@@ -211,7 +222,13 @@ final class NativeCameraViewController: UIViewController {
         }
 
         cameraController.start()
+        updatePreviewOrientation()
         locationService?.startPeriodicUpdates()
+    }
+
+    @objc private func deviceOrientationDidChange() {
+        updatePreviewOrientation()
+        updateContentOrientation()
     }
 
     @objc private func appWillResignActive() {
@@ -245,35 +262,41 @@ final class NativeCameraViewController: UIViewController {
         )
         backButton.addTarget(
             self, action: #selector(onBackClicked), for: .touchUpInside)
+        contentContainer.frame = view.bounds
+        view.addSubview(contentContainer)
+
         backButton.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(backButton)
+        contentContainer.addSubview(backButton)
         NSLayoutConstraint.activate([
             backButton.topAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
+                equalTo: contentContainer.layoutMarginsGuide.topAnchor,
+                constant: 20),
             backButton.leadingAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+                equalTo: contentContainer.layoutMarginsGuide.leadingAnchor,
+                constant: 20),
             backButton.widthAnchor.constraint(equalToConstant: 48),
             backButton.heightAnchor.constraint(equalToConstant: 48),
         ])
 
         shutterContainer.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(shutterContainer)
+        contentContainer.addSubview(shutterContainer)
         NSLayoutConstraint.activate([
             shutterContainer.widthAnchor.constraint(equalToConstant: 76),
             shutterContainer.heightAnchor.constraint(equalToConstant: 76),
         ])
         shutterPortraitConstraints = [
             shutterContainer.centerXAnchor.constraint(
-                equalTo: view.centerXAnchor),
+                equalTo: contentContainer.centerXAnchor),
             shutterContainer.bottomAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -20),
+                equalTo: contentContainer.layoutMarginsGuide.bottomAnchor,
+                constant: -20),
         ]
         shutterLandscapeConstraints = [
             shutterContainer.trailingAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.trailingAnchor,
+                equalTo: contentContainer.layoutMarginsGuide.trailingAnchor,
                 constant: -20),
             shutterContainer.centerYAnchor.constraint(
-                equalTo: view.centerYAnchor),
+                equalTo: contentContainer.centerYAnchor),
         ]
         NSLayoutConstraint.activate(shutterPortraitConstraints)
 
@@ -291,15 +314,16 @@ final class NativeCameraViewController: UIViewController {
         shutterProgress.hidesWhenStopped = true
 
         confirmContainer.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(confirmContainer)
+        contentContainer.addSubview(confirmContainer)
         NSLayoutConstraint.activate([
             confirmContainer.widthAnchor.constraint(equalToConstant: 76),
             confirmContainer.heightAnchor.constraint(equalToConstant: 76),
             confirmContainer.trailingAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.trailingAnchor,
+                equalTo: contentContainer.layoutMarginsGuide.trailingAnchor,
                 constant: -20),
             confirmContainer.bottomAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -20),
+                equalTo: contentContainer.layoutMarginsGuide.bottomAnchor,
+                constant: -20),
         ])
 
         configureCircleButton(
@@ -341,11 +365,12 @@ final class NativeCameraViewController: UIViewController {
         toastLabel.clipsToBounds = true
         toastLabel.alpha = 0
         toastLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(toastLabel)
+        contentContainer.addSubview(toastLabel)
         NSLayoutConstraint.activate([
-            toastLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            toastLabel.centerXAnchor.constraint(
+                equalTo: contentContainer.centerXAnchor),
             toastLabel.bottomAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.bottomAnchor,
+                equalTo: contentContainer.layoutMarginsGuide.bottomAnchor,
                 constant: -140),
         ])
     }
@@ -380,7 +405,12 @@ final class NativeCameraViewController: UIViewController {
         ])
     }
 
-    private var isLandscape: Bool { view.bounds.width > view.bounds.height }
+    // Mirrors Android's `isLandscapeMode`: orientation is judged from the
+    // content container, which swaps bounds when counter-rotated, not from
+    // the raw window bounds.
+    private var isLandscape: Bool {
+        contentContainer.bounds.width > contentContainer.bounds.height
+    }
 
     private func updateShutterPosition() {
         if isLandscape {
@@ -390,6 +420,86 @@ final class NativeCameraViewController: UIViewController {
             NSLayoutConstraint.deactivate(shutterLandscapeConstraints)
             NSLayoutConstraint.activate(shutterPortraitConstraints)
         }
+    }
+
+    /// Mirrors Android's `applyOrientation`: counter-rotates the content
+    /// container by the delta between the physical device orientation and
+    /// the interface orientation, so controls stay glued to the bezel even
+    /// when the host app rotation-locks the interface.
+    private func updateContentOrientation() {
+        let delta = rotationDeltaRadians()
+        let bounds = view.bounds
+        if abs(abs(delta) - .pi / 2) < 0.01 {
+            // Landscape: swap dimensions like Android swaps MATCH_PARENT
+            // layout params on the rotated container.
+            contentContainer.bounds = CGRect(
+                x: 0, y: 0, width: bounds.height, height: bounds.width)
+        } else {
+            contentContainer.bounds = bounds
+        }
+        contentContainer.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        contentContainer.transform = CGAffineTransform(rotationAngle: delta)
+        contentContainer.directionalLayoutMargins = rotatedSafeAreaMargins(
+            delta: delta)
+        updateShutterPosition()
+    }
+
+    /// Rotation in radians applied to the content container:
+    /// device angle minus interface angle, like Android's `-90 *
+    /// display.rotation`. Both angles share the same device-reference frame
+    /// (UIInterfaceOrientation landscape names are inverted vs
+    /// UIDeviceOrientation, which is undone here).
+    private func rotationDeltaRadians() -> CGFloat {
+        deviceAngleRadians() - interfaceAngleRadians()
+    }
+
+    /// Angle the device's top edge is rotated from interface-portrait,
+    /// clockwise-positive in UIKit coordinates.
+    private func deviceAngleRadians() -> CGFloat {
+        switch UIDevice.current.orientation {
+        case .landscapeLeft: return -.pi / 2
+        case .landscapeRight: return .pi / 2
+        case .portraitUpsideDown: return .pi
+        case .portrait: return 0
+        default:
+            // faceUp / faceDown / unknown — treat as the interface's angle so
+            // the delta collapses to zero and nothing re-rotates.
+            return interfaceAngleRadians()
+        }
+    }
+
+    private func interfaceAngleRadians() -> CGFloat {
+        switch view.window?.windowScene?.interfaceOrientation {
+        case .landscapeLeft: return .pi / 2
+        case .landscapeRight: return -.pi / 2
+        case .portraitUpsideDown: return .pi
+        default: return 0
+        }
+    }
+
+    /// Re-expresses the view's safe-area insets in container coordinates so
+    /// notch/home-indicator padding follows the bezel after rotation.
+    private func rotatedSafeAreaMargins(delta: CGFloat) -> NSDirectionalEdgeInsets {
+        let inset = view.safeAreaInsets
+        let quarter = abs(abs(delta) - .pi / 2) < 0.01
+        if !quarter && abs(abs(delta) - .pi) < 0.01 {
+            return NSDirectionalEdgeInsets(
+                top: inset.bottom, leading: inset.right,
+                bottom: inset.top, trailing: inset.left)
+        }
+        if quarter && delta > 0 {
+            return NSDirectionalEdgeInsets(
+                top: inset.right, leading: inset.top,
+                bottom: inset.left, trailing: inset.bottom)
+        }
+        if quarter {
+            return NSDirectionalEdgeInsets(
+                top: inset.left, leading: inset.bottom,
+                bottom: inset.right, trailing: inset.top)
+        }
+        return NSDirectionalEdgeInsets(
+            top: inset.top, leading: inset.left,
+            bottom: inset.bottom, trailing: inset.right)
     }
 
     private func updatePreviewOrientation() {
@@ -402,12 +512,26 @@ final class NativeCameraViewController: UIViewController {
         cameraController.setVideoOrientation(orientation)
     }
 
+    /// Mirrors Android's `deviceRotation()`: the physical device orientation,
+    /// not the interface orientation — the UI may be rotation-locked by the
+    /// host app while the user still holds the device sideways.
+    /// UIDeviceOrientation landscape names are inverted vs
+    /// AVCaptureVideoOrientation, like the standard Camera2 formula on
+    /// Android.
     private func currentVideoOrientation() -> AVCaptureVideoOrientation {
-        switch view.window?.windowScene?.interfaceOrientation {
-        case .landscapeLeft: return .landscapeLeft
-        case .landscapeRight: return .landscapeRight
+        switch UIDevice.current.orientation {
+        case .landscapeLeft: return .landscapeRight
+        case .landscapeRight: return .landscapeLeft
         case .portraitUpsideDown: return .portraitUpsideDown
-        default: return .portrait
+        case .portrait: return .portrait
+        default:
+            // faceUp / faceDown / unknown — keep the interface's orientation
+            switch view.window?.windowScene?.interfaceOrientation {
+            case .landscapeLeft: return .landscapeLeft
+            case .landscapeRight: return .landscapeRight
+            case .portraitUpsideDown: return .portraitUpsideDown
+            default: return .portrait
+            }
         }
     }
 
@@ -452,6 +576,8 @@ final class NativeCameraViewController: UIViewController {
         inFlightCaptures += 1
         updateCaptureUi()
         scheduleCaptureWatchdog()
+        // Serial sessionQueue ordering guarantees this lands before capture.
+        cameraController.setVideoOrientation(currentVideoOrientation())
         cameraController.capturePhoto()
     }
 
